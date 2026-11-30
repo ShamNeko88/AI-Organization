@@ -55,6 +55,9 @@
     cursor: pointer;
   }
   .tabs button.active { border-color: var(--accent); color: var(--accent); font-weight: bold; }
+  #refresh { margin-left: auto; background: none; border: 1px solid var(--border); color: var(--text); padding: 4px 12px; border-radius: 6px; cursor: pointer; }
+  #refresh:hover { border-color: var(--accent); color: var(--accent); }
+  #refresh:disabled { opacity: .6; cursor: default; }
   .toolsw { padding: 8px 12px; display: flex; gap: 8px; border-bottom: 1px solid var(--border); }
   main { flex: 1; display: flex; min-height: 0; }
   aside {
@@ -177,6 +180,7 @@
     <button id="tab-tools">ツール</button>
     <button id="tab-docs">ヘルプ</button>
   </nav>
+  <button id="refresh" title="データを再読み込みする（表示中の位置は保つ）">更新</button>
 </header>
 <main>
   <aside>
@@ -661,19 +665,19 @@
   }
 
   // 成果物の表示。IT・セキュリティニュースは記事風の表示にする
-  function showNote(path, md) {
+  function showNote(path, md, keep) {
     const kind = isNewsPath(path) ? "news" : isReleasePath(path) ? "release" : "";
     if (!kind) { showDocWithToc(md); return; }
     $("#view").classList.add("wide");
     news = kind === "release" ? parseRelease(md) : parseNews(md);
     news.kind = kind;
-    // 最初は、すべての項目を縮小しておく
-    newsOpen = new Set();
+    // 最初は、すべての項目を縮小しておく（更新時は展開状態を保つ）
+    if (!keep) newsOpen = new Set();
     renderNews();
   }
 
   // ---- 表示 ----
-  async function openNote(path) {
+  async function openNote(path, keep) {
     currentPath = path;
     // 選んだファイルが見えるよう、その親フォルダを開く
     const note = notes.find(n => n.path === path);
@@ -682,14 +686,14 @@
     const content = $("#content");
     try {
       const data = await getJson(`/api/note?path=${encodeURIComponent(path)}`);
-      showNote(path, data.content);
+      showNote(path, data.content, keep);
     } catch (e) {
       content.innerHTML = `<p class="muted">読み込みに失敗しました: ${escapeHtml(e.message)}</p>`;
     }
-    $("#view").scrollTop = 0;
+    if (!keep) $("#view").scrollTop = 0;
   }
 
-  async function openDoc(path) {
+  async function openDoc(path, keep) {
     currentDoc = path;
     renderList();
     try {
@@ -699,7 +703,7 @@
       $("#view").classList.remove("wide");
       $("#content").innerHTML = `<p class="muted">読み込みに失敗しました: ${escapeHtml(e.message)}</p>`;
     }
-    $("#view").scrollTop = 0;
+    if (!keep) $("#view").scrollTop = 0;
   }
 
   // ヘルプ：見出し（##、###）から目次を作り、右側に出す。見出しが少ないときは付けない
@@ -808,14 +812,14 @@
     renderCard();
   }
 
-  async function openQuiz(path) {
+  async function openQuiz(path, keep) {
     currentQuiz = path;
     renderList();
     try {
       const data = await getJson(`/api/note?path=${encodeURIComponent(path)}`);
       questions = parseQuestions(data.content);
-      qIndex = 0;
-      qShown = false;
+      if (keep) qIndex = Math.min(qIndex, Math.max(questions.length - 1, 0));
+      else { qIndex = 0; qShown = false; }
       renderCard();
     } catch (e) {
       $("#content").innerHTML = `<p class="muted">読み込みに失敗しました: ${escapeHtml(e.message)}</p>`;
@@ -853,7 +857,34 @@
     }
   }
 
+  // ---- 更新 ----
+  // 一覧と表示中の文書を取り直す。タブ・選択・開閉・検索語・スクロール位置は保つ
+  async function refreshAll() {
+    const btn = $("#refresh");
+    btn.disabled = true;
+    btn.textContent = "更新中…";
+    const top = $("#view").scrollTop;
+    try {
+      const [n, d] = await Promise.all([getJson("/api/notes"), getJson("/api/docs")]);
+      notes = n;
+      docs = d;
+      renderList();
+      if (mode === "docs") { if (currentDoc) await openDoc(currentDoc, true); }
+      else if (mode === "quiz") { if (currentQuiz) await openQuiz(currentQuiz, true); }
+      else if (mode === "worklog") await showWorklog();
+      else if (currentPath) await openNote(currentPath, true);
+      if ($("#search").value.trim()) onSearchInput();
+      $("#view").scrollTop = top;
+      btn.textContent = "更新しました";
+    } catch (e) {
+      btn.textContent = "更新に失敗";
+    }
+    btn.disabled = false;
+    setTimeout(() => { btn.textContent = "更新"; }, 1500);
+  }
+
   // ---- 初期化 ----
+  $("#refresh").addEventListener("click", refreshAll);
   $("#search").addEventListener("input", onSearchInput);
   $("#tab-notes").addEventListener("click", () => setMode("notes"));
   $("#tab-tools").addEventListener("click", () => setMode(lastTool));
